@@ -17,6 +17,7 @@ import {
     COMPOSER_TEXTAREA_MAX_HEIGHT,
     MAX_FILES_PER_SEND,
     MAX_FILE_BYTES,
+    MAX_VIDEO_BYTES,
     MAX_TOTAL_FILE_BYTES,
 } from '../constants';
 import type {
@@ -58,9 +59,7 @@ export type MessageComposerController = {
     removeFile: (index: number) => void;
     handleFileInputChange: (files: FileList | null) => void;
     handleBodyChange: (body: string) => void;
-    handleComposerKeyDown: (
-        event: KeyboardEvent<HTMLTextAreaElement>,
-    ) => void;
+    handleComposerKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
     rememberComposerSelection: () => void;
     handlePaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
     cancelReply: () => void;
@@ -353,6 +352,17 @@ export function useMessageComposer(
 
         if (incomingFiles.some((file) => file.size > MAX_FILE_BYTES)) {
             toast.error('Cada archivo puede pesar hasta 25 MB.');
+            return;
+        }
+
+        if (
+            incomingFiles.some(
+                (file) =>
+                    file.type.startsWith('video/') &&
+                    file.size > MAX_VIDEO_BYTES,
+            )
+        ) {
+            toast.error('Cada video puede pesar hasta 18 MB.');
             return;
         }
 

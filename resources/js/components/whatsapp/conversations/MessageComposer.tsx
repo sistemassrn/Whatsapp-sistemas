@@ -1,4 +1,12 @@
-import { Files, Paperclip, Reply, Send, Smile, UserRound, X } from 'lucide-react';
+import {
+    Files,
+    Paperclip,
+    Reply,
+    Send,
+    Smile,
+    UserRound,
+    X,
+} from 'lucide-react';
 import EmojiPicker from '@/components/ui/EmojiPicker';
 import { ContactSelectorModal } from './ContactModals';
 import type { ConversationItem, MessageItem } from './types';
@@ -92,7 +100,10 @@ export function MessageComposer({
                             />
                             <div className="min-w-0 flex-1">
                                 <p className="text-xs font-semibold text-(--app-accent)">
-                                    {replySenderLabel(replyTarget, conversation)}
+                                    {replySenderLabel(
+                                        replyTarget,
+                                        conversation,
+                                    )}
                                 </p>
                                 <p className="app-muted truncate text-xs">
                                     {replyPreviewLabel(replyTarget)}
@@ -109,7 +120,10 @@ export function MessageComposer({
                         </div>
                     ) : null}
                     <div className="flex items-end gap-2">
-                        <div ref={attachmentMenuRef} className="relative shrink-0">
+                        <div
+                            ref={attachmentMenuRef}
+                            className="relative shrink-0"
+                        >
                             <button
                                 type="button"
                                 onClick={() =>
@@ -235,6 +249,16 @@ export function MessageComposer({
                             {errors.media}
                         </p>
                     ) : null}
+                    {Object.entries(errors)
+                        .filter(([field]) => field.startsWith('media.'))
+                        .map(([field, error]) => (
+                            <p
+                                key={field}
+                                className="mt-2 text-sm text-(--app-danger)"
+                            >
+                                {error}
+                            </p>
+                        ))}
                     {errors.contact_id ? (
                         <p className="mt-2 text-sm text-(--app-danger)">
                             {errors.contact_id}

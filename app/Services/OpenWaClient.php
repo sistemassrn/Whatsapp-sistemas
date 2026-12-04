@@ -444,6 +444,7 @@ class OpenWaClient
         }
 
         return $this->request()
+            ->timeout(max((int) config('openwa.media_timeout'), (int) config('openwa.timeout')))
             ->post("sessions/{$sessionId}/messages/{$endpoint}", $payload)
             ->throw()
             ->json();

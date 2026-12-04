@@ -543,6 +543,7 @@ class ConversationMessageController extends Controller
             'image/webp' => 'webp',
             'image/bmp' => 'bmp',
             'video/mp4' => 'mp4',
+            'video/webm' => 'webm',
             'audio/mpeg' => 'mp3',
             'audio/mp4' => 'm4a',
             'audio/ogg' => 'ogg',
@@ -638,6 +639,10 @@ class ConversationMessageController extends Controller
 
         if ($status === 422) {
             return 'Revisá el destinatario, el texto o el adjunto.';
+        }
+
+        if ($status === 413) {
+            return 'El archivo es demasiado grande para enviar. Probá con uno más pequeño.';
         }
 
         return 'No pudimos enviar el mensaje. Reintentá en unos segundos.';

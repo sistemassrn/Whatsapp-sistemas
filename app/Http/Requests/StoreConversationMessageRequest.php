@@ -16,6 +16,7 @@ class StoreConversationMessageRequest extends FormRequest
         'image/webp',
         'image/bmp',
         'video/mp4',
+        'video/webm',
         'audio/mpeg',
         'audio/mp4',
         'audio/ogg',
@@ -58,6 +59,8 @@ class StoreConversationMessageRequest extends FormRequest
 
     private const MAX_TOTAL_MEDIA_KILOBYTES = 51200;
 
+    private const MAX_VIDEO_KILOBYTES = 18432;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -95,6 +98,10 @@ class StoreConversationMessageRequest extends FormRequest
 
                 if (! $this->isAllowedMediaFile($file)) {
                     $validator->errors()->add("media.{$index}", 'Tipo de archivo no permitido.');
+                }
+
+                if (str_starts_with(strtolower($file->getMimeType() ?: ''), 'video/') && $file->getSize() > self::MAX_VIDEO_KILOBYTES * 1024) {
+                    $validator->errors()->add("media.{$index}", 'Cada video puede pesar hasta 18 MB.');
                 }
             }
 

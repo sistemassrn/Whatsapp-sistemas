@@ -269,6 +269,89 @@ it('stores an outbound media message and sends base64 to OpenWA', function () {
         && $request['base64'] !== '');
 });
 
+it('sends supported videos to OpenWA with their original mime type', function (string $extension, string $mimeType, string $content) {
+    $this->withoutMiddleware(Authenticate::class);
+
+    Storage::fake('whatsapp_media');
+    config()->set('openwa.base_url', 'http://openwa.test/api');
+    config()->set('openwa.session_name', 'whatsapp-sistemas');
+
+    Http::fake([
+        'openwa.test/api/sessions/session-1/messages/send-video' => Http::response(['messageId' => 'video-1']),
+        'openwa.test/api/sessions*' => Http::response([
+            'data' => ['id' => 'session-1', 'name' => 'whatsapp-sistemas', 'status' => 'ready'],
+        ]),
+    ]);
+
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    $this->post(route('whatsapp.conversations.messages.store', $conversation), [
+        'media' => [UploadedFile::fake()->createWithContent("clip.{$extension}", $content)->mimeType($mimeType)],
+        'idempotency_key' => "send-video-{$extension}",
+    ])->assertRedirect(route('whatsapp.conversations', ['chat' => $conversation->external_id]))
+        ->assertSessionMissing('errors');
+
+    $message = Message::query()->firstOrFail();
+
+    expect($message->type)->toBe('video')
+        ->and($message->media_mime_type)->toBe($mimeType)
+        ->and($message->status)->toBe('accepted');
+
+    Http::assertSent(fn ($request): bool => $request->url() === 'http://openwa.test/api/sessions/session-1/messages/send-video'
+        && $request['mimetype'] === $mimeType
+        && $request['base64'] === base64_encode($content));
+})->with([
+    ['mp4', 'video/mp4', "\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isomiso2"],
+    ['webm', 'video/webm', "\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\x82\x84webm"],
+]);
+
+it('rejects a video larger than the OpenWA JSON body can carry', function () {
+    $this->withoutMiddleware(Authenticate::class);
+
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    $this->from(route('whatsapp.conversations', ['chat' => $conversation->external_id]))
+        ->post(route('whatsapp.conversations.messages.store', $conversation), [
+            'media' => [UploadedFile::fake()->create('large.mp4', 18433, 'video/mp4')],
+            'idempotency_key' => 'send-large-video',
+        ])->assertSessionHasErrors(['media.0' => 'Cada video puede pesar hasta 18 MB.']);
+
+    expect(Message::query()->count())->toBe(0);
+});
+
+it('reports an OpenWA media size rejection as a failed send', function () {
+    $this->withoutMiddleware(Authenticate::class);
+
+    Storage::fake('whatsapp_media');
+    config()->set('openwa.base_url', 'http://openwa.test/api');
+    config()->set('openwa.session_name', 'whatsapp-sistemas');
+
+    Http::fake([
+        'openwa.test/api/sessions/session-1/messages/send-video' => Http::response([], 413),
+        'openwa.test/api/sessions*' => Http::response([
+            'data' => ['id' => 'session-1', 'name' => 'whatsapp-sistemas', 'status' => 'ready'],
+        ]),
+    ]);
+
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    $this->post(route('whatsapp.conversations.messages.store', $conversation), [
+        'media' => [UploadedFile::fake()->create('clip.mp4', 1, 'video/mp4')],
+        'idempotency_key' => 'send-video-rejected',
+    ])->assertSessionHas('error', 'El archivo es demasiado grande para enviar. Probá con uno más pequeño.');
+
+    expect(Message::query()->firstOrFail()->status)->toBe('failed');
+});
+
 it('forwards the replied message external id when sending media', function () {
     $this->withoutMiddleware(Authenticate::class);
 

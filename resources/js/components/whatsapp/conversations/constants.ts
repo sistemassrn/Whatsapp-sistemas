@@ -7,6 +7,7 @@ export const COLLAPSED_MESSAGE_CHAR_LIMIT = 520;
 export const COMPOSER_TEXTAREA_MAX_HEIGHT = 144;
 export const MAX_FILES_PER_SEND = 3;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 18 * 1024 * 1024;
 export const MAX_TOTAL_FILE_BYTES = 50 * 1024 * 1024;
 export const INCOMING_MESSAGE_SOUND_URL = '/sounds/pop.mp3';
 export const INCOMING_MESSAGE_SOUND_COOLDOWN_MS = 3000;
