@@ -14,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +22,8 @@ use League\Flysystem\UnableToReadFile;
 
 class ConversationMessageController extends Controller
 {
+    private const MAX_VIDEO_BYTES = 18 * 1024 * 1024;
+
     public function store(StoreConversationMessageRequest $request, Conversation $conversation, OpenWaClient $client): RedirectResponse
     {
         /** @var array{body?: string|null, idempotency_key: string, reply_to_message_id?: int|null, ptt?: bool, voice?: bool} $validated */
@@ -406,12 +409,87 @@ class ConversationMessageController extends Controller
         $base64 = base64_encode(Storage::disk('whatsapp_media')->get($message->media_path));
         $filename = $message->media_filename ?: basename($message->media_path);
 
+        if ($message->type === 'video' && $this->baseMimeType($message->media_mime_type) === 'video/webm') {
+            [$base64, $filename] = $this->convertWebmVideo($client, $sessionId, $message, $base64, $filename);
+        }
+
         return match ($message->type) {
             'image' => $client->sendImageMessage($sessionId, $chatId, $base64, $message->media_mime_type, $filename, $message->body, $quotedMessageId),
             'video' => $client->sendVideoMessage($sessionId, $chatId, $base64, $message->media_mime_type, $filename, $message->body, $quotedMessageId),
             'audio' => $client->sendAudioMessage($sessionId, $chatId, $base64, $message->media_mime_type, $filename, $ptt, $quotedMessageId),
             default => $client->sendDocumentMessage($sessionId, $chatId, $base64, $message->media_mime_type, $filename, $message->body, $quotedMessageId),
         };
+    }
+
+    /**
+     * @return array{string, string}
+     */
+    private function convertWebmVideo(OpenWaClient $client, string $sessionId, Message $message, string $base64, string $filename): array
+    {
+        try {
+            $converted = $client->convertVideo($sessionId, $base64);
+        } catch (ConnectionException $exception) {
+            throw new \RuntimeException('No se pudo convertir el video: OpenWA tardó demasiado. Intentá de nuevo.', previous: $exception);
+        } catch (RequestException $exception) {
+            $error = $exception->response->status() === 503
+                ? 'No se pudo convertir el video: la conversión no está disponible en OpenWA.'
+                : 'No se pudo convertir el video. Probá con otro archivo.';
+
+            throw new \RuntimeException($error, previous: $exception);
+        }
+
+        $convertedBase64 = $converted['base64'] ?? null;
+        $convertedSize = $converted['bytes'] ?? null;
+
+        if (($converted['mimetype'] ?? null) !== 'video/mp4'
+            || ! is_string($convertedBase64)
+            || ! is_int($convertedSize)
+            || $convertedSize <= 0) {
+            throw new \RuntimeException('No se pudo convertir el video: OpenWA devolvió un archivo inválido.');
+        }
+
+        if ($convertedSize > self::MAX_VIDEO_BYTES || strlen($convertedBase64) > 4 * (int) ceil(self::MAX_VIDEO_BYTES / 3)) {
+            throw new \RuntimeException('No se pudo convertir el video: el MP4 resultante supera los 18 MB.');
+        }
+
+        $convertedBytes = base64_decode($convertedBase64, true);
+
+        if (! is_string($convertedBytes) || strlen($convertedBytes) !== $convertedSize) {
+            throw new \RuntimeException('No se pudo convertir el video: OpenWA devolvió un archivo inválido.');
+        }
+
+        $convertedFilename = pathinfo($filename, PATHINFO_FILENAME).'.mp4';
+        $convertedPath = 'outbound/'.now()->format('Y/m').'/'.Str::uuid()->toString().'.mp4';
+        $disk = Storage::disk('whatsapp_media');
+
+        if (! $disk->put($convertedPath, $convertedBytes)) {
+            throw new \RuntimeException('No se pudo convertir el video: el MP4 no pudo guardarse.');
+        }
+
+        $originalPath = $message->media_path;
+        $message->update([
+            'media_path' => $convertedPath,
+            'media_mime_type' => 'video/mp4',
+            'media_filename' => $convertedFilename,
+            'media_size_bytes' => $convertedSize,
+            'media_metadata' => array_merge($message->media_metadata ?? [], [
+                'original_filename' => $filename,
+                'converted_from' => 'video/webm',
+            ]),
+        ]);
+
+        if ($originalPath !== null) {
+            try {
+                $disk->delete($originalPath);
+            } catch (\Throwable $exception) {
+                Log::warning('WhatsApp outbound original video could not be removed after conversion.', [
+                    'message_id' => $message->id,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        return [$convertedBase64, $convertedFilename];
     }
 
     private function replyToMessage(Conversation $conversation, ?int $replyToMessageId): ?Message
@@ -638,11 +716,19 @@ class ConversationMessageController extends Controller
         }
 
         if ($status === 422) {
+            if (str_contains($exception->response->body(), 'WhatsApp rejected the video media')) {
+                return 'WhatsApp rechazó el video. Probá con otro archivo o formato de video.';
+            }
+
             return 'Revisá el destinatario, el texto o el adjunto.';
         }
 
         if ($status === 413) {
             return 'El archivo es demasiado grande para enviar. Probá con uno más pequeño.';
+        }
+
+        if ($status === 500 && str_contains($exception->response->body(), 'InvalidMediaCheckRepairFailedType')) {
+            return 'WhatsApp rechazó el video. Probá con otro archivo o formato de video.';
         }
 
         return 'No pudimos enviar el mensaje. Reintentá en unos segundos.';
@@ -656,6 +742,10 @@ class ConversationMessageController extends Controller
 
         $status = $exception->response->status();
 
+        if ($status === 500 && str_contains($exception->response->body(), 'InvalidMediaCheckRepairFailedType')) {
+            return true;
+        }
+
         return $status >= 400 && $status < 500 && ! in_array($status, [408, 425, 429], true);
     }
 
@@ -663,7 +753,7 @@ class ConversationMessageController extends Controller
     {
         $message = $exception->getMessage();
 
-        if (str_contains($message, 'almacenado') || str_contains($message, 'disponible')) {
+        if (str_contains($message, 'almacenado') || str_contains($message, 'disponible') || str_starts_with($message, 'No se pudo convertir el video')) {
             return $message;
         }
 

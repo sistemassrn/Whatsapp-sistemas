@@ -15,7 +15,9 @@ return [
 
     'timeout' => (int) env('OPENWA_TIMEOUT', 5),
 
-    'media_timeout' => (int) env('OPENWA_MEDIA_TIMEOUT', env('OPENWA_TIMEOUT', 30)),
+    'media_timeout' => (int) env('OPENWA_MEDIA_TIMEOUT', 30),
+
+    'video_conversion_timeout' => (int) env('OPENWA_VIDEO_CONVERSION_TIMEOUT', 90),
 
     'sync_timeout' => (int) env('OPENWA_SYNC_TIMEOUT', 15),
 

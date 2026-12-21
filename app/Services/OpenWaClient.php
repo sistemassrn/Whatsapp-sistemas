@@ -408,6 +408,24 @@ class OpenWaClient
     /**
      * @return array<string, mixed>
      */
+    public function convertVideo(string $sessionId, string $base64): array
+    {
+        $response = $this->request()
+            ->timeout(max((int) config('openwa.video_conversion_timeout'), (int) config('openwa.media_timeout')))
+            ->post("sessions/{$sessionId}/media/convert/video", ['base64' => $base64])
+            ->throw()
+            ->json();
+
+        if (! is_array($response)) {
+            throw new \RuntimeException('No se pudo convertir el video: OpenWA devolvió una respuesta inválida.');
+        }
+
+        return $response;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function sendAudioMessage(string $sessionId, string $chatId, string $base64, string $mimeType, string $filename, bool $ptt = false, ?string $quotedMessageId = null): array
     {
         return $this->sendMediaMessage($sessionId, 'send-audio', [

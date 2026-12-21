@@ -39,6 +39,7 @@ export type MessageComposerController = {
     data: MessageComposerData;
     errors: MessageSubmitErrors;
     sendProgress: number | null;
+    processingWebm: boolean;
     attachmentMenuOpen: boolean;
     composerEmojiPickerOpen: boolean;
     contactSelectorOpen: boolean;
@@ -92,6 +93,7 @@ export function useMessageComposer(
     const composerBodyRef = useRef('');
     const composerMediaRef = useRef<File[]>([]);
     const [sendProgress, setSendProgress] = useState<number | null>(null);
+    const [processingWebm, setProcessingWebm] = useState(false);
     const { data, setData, errors, clearErrors, setError } =
         useForm<MessageComposerData>({
             body: '',
@@ -171,6 +173,9 @@ export function useMessageComposer(
 
         clearErrors();
         setSendProgress(null);
+        setProcessingWebm(
+            submittedMedia.some((file) => file.type === 'video/webm'),
+        );
         composerBodyRef.current = '';
         composerMediaRef.current = [];
         setData({
@@ -236,7 +241,10 @@ export function useMessageComposer(
                         'No se pudo enviar el mensaje anterior. No reemplacé lo que estás escribiendo.',
                     );
                 },
-                onFinish: () => setSendProgress(null),
+                onFinish: () => {
+                    setSendProgress(null);
+                    setProcessingWebm(false);
+                },
             },
         );
     };
@@ -420,6 +428,7 @@ export function useMessageComposer(
         data,
         errors,
         sendProgress,
+        processingWebm,
         attachmentMenuOpen,
         composerEmojiPickerOpen,
         contactSelectorOpen,

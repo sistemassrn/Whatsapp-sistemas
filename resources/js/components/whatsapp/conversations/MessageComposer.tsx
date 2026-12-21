@@ -23,6 +23,7 @@ export function MessageComposer({
         data,
         errors,
         sendProgress,
+        processingWebm,
         attachmentMenuOpen,
         composerEmojiPickerOpen,
         contactSelectorOpen,
@@ -234,9 +235,11 @@ export function MessageComposer({
                             <Send className="size-4" />
                         </button>
                     </div>
-                    {sendProgress !== null ? (
+                    {sendProgress !== null || processingWebm ? (
                         <p className="app-muted ml-14 text-xs">
-                            Subiendo archivos… {sendProgress}%
+                            {processingWebm && sendProgress === 100
+                                ? 'Preparando y enviando video para WhatsApp…'
+                                : `Subiendo archivos… ${sendProgress ?? 0}%`}
                         </p>
                     ) : null}
                     {errors.body ? (
