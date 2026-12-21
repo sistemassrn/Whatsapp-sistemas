@@ -460,6 +460,112 @@ it('downloads omitted media with the retry command', function () {
     expect(Storage::disk('whatsapp_media')->get($message->media_path))->toBe('retry-audio-bytes');
 });
 
+it('recovers images throughout the media retry window without skipping rows updated during iteration', function () {
+    Storage::fake('whatsapp_media');
+    config([
+        'openwa.base_url' => 'http://openwa.test/api',
+        'openwa.session_name' => 'whatsapp-sistemas',
+        'openwa.retry_media_window_hours' => 240,
+    ]);
+
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    foreach (['first', 'second'] as $suffix) {
+        $message = Message::query()->create([
+            'conversation_id' => $conversation->id,
+            'external_id' => "wamid-image-{$suffix}",
+            'direction' => 'inbound',
+            'type' => 'image',
+            'status' => 'received',
+            'received_at' => now()->subHours(48),
+            'media_mime_type' => 'image/jpeg',
+            'media_download_status' => 'omitted',
+        ]);
+
+        Message::withoutTimestamps(function () use ($message): void {
+            $message->forceFill(['updated_at' => now()->subHours(48)])->save();
+        });
+    }
+
+    Http::fake(function ($request) {
+        $url = rawurldecode(rawurldecode($request->url()));
+
+        if (str_contains($url, '/media')) {
+            return Http::response('image-bytes', 200, ['Content-Type' => 'image/jpeg']);
+        }
+
+        return Http::response([
+            'data' => ['id' => 'session-1', 'name' => 'whatsapp-sistemas', 'status' => 'ready'],
+        ]);
+    });
+
+    $this->artisan('whatsapp:retry-media --limit=10 --minutes=1440')
+        ->expectsOutput('Intentados: 2')
+        ->expectsOutput('Guardados: 2')
+        ->assertSuccessful();
+
+    expect(Message::query()->where('media_download_status', 'stored')->count())->toBe(2);
+});
+
+it('does not mark an inbound image stored when the disk returns false', function () {
+    config(['openwa.webhook_secret' => null]);
+
+    $disk = Mockery::mock();
+    $disk->shouldReceive('put')->once()->andReturn(false);
+    Storage::shouldReceive('disk')->with('whatsapp_media')->andReturn($disk);
+
+    $this->postJson(route('internal.openwa.messages.store'), [
+        'id' => 'image-storage-failure',
+        'chatId' => '5491100000000@c.us',
+        'fromMe' => false,
+        'type' => 'image',
+        'media' => ['mimetype' => 'image/png', 'data' => base64_encode('image-bytes')],
+    ])->assertOk();
+
+    $message = Message::query()->firstOrFail();
+
+    expect($message->media_download_status)->toBe('failed')
+        ->and($message->media_path)->toBeNull()
+        ->and($message->media_error)->toBe('No se pudo guardar el archivo multimedia.');
+});
+
+it('keeps a retried image failed when the disk returns false', function () {
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    $message = Message::query()->create([
+        'conversation_id' => $conversation->id,
+        'external_id' => 'wamid-retry-write-failure',
+        'direction' => 'inbound',
+        'type' => 'image',
+        'status' => 'received',
+        'received_at' => now(),
+        'media_download_status' => 'omitted',
+    ]);
+
+    $disk = Mockery::mock();
+    $disk->shouldReceive('put')->once()->andReturn(false);
+    Storage::shouldReceive('disk')->with('whatsapp_media')->andReturn($disk);
+
+    $downloader = new WhatsappMessageMediaDownloader(new class extends OpenWaClient
+    {
+        public function downloadMessageMedia(string $sessionId, string $chatId, string $messageId): ?array
+        {
+            return ['binary' => 'image-bytes', 'content_type' => 'image/jpeg'];
+        }
+    });
+
+    expect($downloader->attempt($message, 'session-1'))->toBeFalse()
+        ->and($message->refresh()->media_download_status)->toBe('failed')
+        ->and($message->media_path)->toBeNull()
+        ->and($message->media_error)->toBe('No se pudo guardar el archivo multimedia.');
+});
+
 it('formats SQL Server retry media cutoffs with compact datetime strings', function () {
     $date = Carbon::parse('2026-10-13 09:19:13.290');
 

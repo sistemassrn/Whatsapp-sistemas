@@ -13,7 +13,7 @@ beforeEach(function () {
     ]);
 });
 
-it('exits successfully without creating messages when the session is not ready', function () {
+it('reports a failed sync without creating messages when the session is not ready', function () {
     Http::fake([
         'openwa.test/api/sessions*' => Http::response([
             'data' => [
@@ -26,9 +26,57 @@ it('exits successfully without creating messages when the session is not ready',
 
     $this->artisan('whatsapp:sync-recent')
         ->expectsOutput('La sesión no está lista. Estado actual: qr_ready.')
-        ->assertSuccessful();
+        ->assertFailed();
 
     expect(Message::query()->count())->toBe(0);
+});
+
+it('reports a failed sync when OpenWA cannot list chats', function () {
+    Http::fake([
+        'openwa.test/api/sessions/session-1/chats*' => Http::response([], 503),
+        'openwa.test/api/sessions*' => Http::response([
+            'data' => ['id' => 'session-1', 'name' => 'whatsapp-sistemas', 'status' => 'ready'],
+        ]),
+    ]);
+
+    $this->artisan('whatsapp:sync-recent')->assertFailed();
+});
+
+it('reports partial sync failures while continuing to import other chats', function () {
+    Http::fake(function ($request) {
+        $url = rawurldecode(rawurldecode($request->url()));
+
+        if (str_contains($url, '/messages/5491111111111@c.us/history')) {
+            return Http::response([], 503);
+        }
+
+        if (str_contains($url, '/messages/5492222222222@c.us/history')) {
+            return Http::response(['data' => [[
+                'id' => 'wamid-working-chat',
+                'chatId' => '5492222222222@c.us',
+                'fromMe' => false,
+                'body' => 'Mensaje recibido',
+                'timestamp' => now()->timestamp,
+            ]]]);
+        }
+
+        if (str_contains($url, '/sessions/session-1/chats')) {
+            return Http::response(['data' => [
+                ['id' => '5491111111111@c.us', 'name' => 'Chat con error'],
+                ['id' => '5492222222222@c.us', 'name' => 'Chat disponible'],
+            ]]);
+        }
+
+        return Http::response([
+            'data' => ['id' => 'session-1', 'name' => 'whatsapp-sistemas', 'status' => 'ready'],
+        ]);
+    });
+
+    $this->artisan('whatsapp:sync-recent')
+        ->expectsOutput('Fallos: 1')
+        ->assertFailed();
+
+    expect(Message::query()->where('external_id', 'wamid-working-chat')->exists())->toBeTrue();
 });
 
 it('imports a missing message and skips the duplicate on the second run', function () {

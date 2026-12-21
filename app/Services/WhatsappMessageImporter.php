@@ -590,7 +590,9 @@ class WhatsappMessageImporter
         $path = 'inbound/'.now()->format('Y/m').'/'.Str::uuid()->toString().'.'.$this->extensionForMime($mimeType);
 
         try {
-            Storage::disk('whatsapp_media')->put($path, $decoded);
+            if (! Storage::disk('whatsapp_media')->put($path, $decoded)) {
+                throw new \RuntimeException('El disco no pudo guardar el archivo.');
+            }
         } catch (\Throwable $exception) {
             Log::warning('WhatsApp media could not be stored.', [
                 'message' => $exception->getMessage(),

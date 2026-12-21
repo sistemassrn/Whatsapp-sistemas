@@ -5,15 +5,28 @@ namespace App\Jobs;
 use App\Models\WhatsappAccount;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Attributes\FailOnTimeout;
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
+#[Timeout(self::TIMEOUT_SECONDS)]
+#[FailOnTimeout]
 class RunWhatsappSyncMaintenance implements ShouldQueue
 {
     use Queueable;
 
-    public function __construct(public string $reason = 'manual') {}
+    private const TIMEOUT_SECONDS = 1500;
+
+    public string $runId;
+
+    public function __construct(public string $reason = 'manual', ?string $runId = null)
+    {
+        $this->runId = $runId ?? Str::uuid()->toString();
+    }
 
     /**
      * Execute the job.
@@ -29,21 +42,50 @@ class RunWhatsappSyncMaintenance implements ShouldQueue
         try {
             $startedAt = now();
             $account = $this->account();
-            $requestedAt = $account->maintenance_status === 'queued' && $account->maintenance_reason === $this->reason
-                ? ($account->maintenance_requested_at ?? $startedAt)
-                : $startedAt;
+            $started = DB::transaction(function () use ($account, $startedAt): bool {
+                $current = WhatsappAccount::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
 
-            $account->forceFill([
-                'maintenance_status' => 'running',
-                'maintenance_reason' => $this->reason,
-                'maintenance_requested_at' => $requestedAt,
-                'maintenance_started_at' => $startedAt,
-                'maintenance_finished_at' => null,
-                'maintenance_duration_seconds' => null,
-                'maintenance_error' => null,
-            ])->save();
+                if ($current->isMaintenanceStale()) {
+                    $current->forceFill([
+                        'maintenance_status' => 'failed',
+                        'maintenance_finished_at' => $startedAt,
+                        'maintenance_error' => WhatsappAccount::STALE_MAINTENANCE_ERROR,
+                    ])->save();
+                }
 
-            $exitCode = Artisan::call('whatsapp:sync-maintenance');
+                if ($current->maintenance_run_id === $this->runId && $current->maintenance_status !== 'queued') {
+                    return false;
+                }
+
+                if (in_array($current->maintenance_status, ['queued', 'running', 'cancelling'], true)
+                    && $current->maintenance_run_id !== $this->runId) {
+                    return false;
+                }
+
+                $current->forceFill([
+                    'maintenance_run_id' => $this->runId,
+                    'maintenance_status' => 'running',
+                    'maintenance_reason' => $this->reason,
+                    'maintenance_requested_at' => $current->maintenance_run_id === $this->runId
+                        ? ($current->maintenance_requested_at ?? $startedAt)
+                        : $startedAt,
+                    'maintenance_started_at' => $startedAt,
+                    'maintenance_heartbeat_at' => $startedAt,
+                    'maintenance_phase' => 'Iniciando sincronización',
+                    'maintenance_finished_at' => null,
+                    'maintenance_duration_seconds' => null,
+                    'maintenance_error' => null,
+                ])->save();
+
+                return true;
+            });
+
+            if (! $started) {
+                return;
+            }
+
+            WhatsappAccount::checkpoint($this->runId, 'Iniciando sincronización');
+            $exitCode = Artisan::call('whatsapp:sync-maintenance', ['--run-id' => $this->runId]);
             $output = trim(Artisan::output());
 
             if ($exitCode !== 0) {
@@ -52,14 +94,7 @@ class RunWhatsappSyncMaintenance implements ShouldQueue
                 return;
             }
 
-            $finishedAt = now();
-
-            $account->forceFill([
-                'maintenance_status' => 'success',
-                'maintenance_finished_at' => $finishedAt,
-                'maintenance_duration_seconds' => (int) round(max(0, $startedAt->diffInSeconds($finishedAt))),
-                'maintenance_error' => null,
-            ])->save();
+            $account->finishMaintenance($this->runId, 'success');
         } catch (Throwable $exception) {
             $output = trim(Artisan::output());
             $message = $exception->getMessage();
@@ -74,6 +109,11 @@ class RunWhatsappSyncMaintenance implements ShouldQueue
         }
     }
 
+    public function failed(?Throwable $exception): void
+    {
+        $this->markFailed($exception?->getMessage() ?? 'La sincronización superó el tiempo máximo del worker.');
+    }
+
     public static function lockName(): string
     {
         return 'whatsapp:sync-maintenance';
@@ -81,7 +121,7 @@ class RunWhatsappSyncMaintenance implements ShouldQueue
 
     public static function lockSeconds(): int
     {
-        return max(60, WhatsappAccount::maintenanceStaleMinutes() * 60);
+        return self::TIMEOUT_SECONDS + 120;
     }
 
     private function account(): WhatsappAccount
@@ -95,15 +135,6 @@ class RunWhatsappSyncMaintenance implements ShouldQueue
 
     private function markFailed(string $message): void
     {
-        $finishedAt = now();
-        $account = $this->account();
-        $startedAt = $account->maintenance_started_at;
-
-        $account->forceFill([
-            'maintenance_status' => 'failed',
-            'maintenance_finished_at' => $finishedAt,
-            'maintenance_duration_seconds' => $startedAt === null ? null : (int) round(max(0, $startedAt->diffInSeconds($finishedAt))),
-            'maintenance_error' => mb_substr($message, 0, 65000),
-        ])->save();
+        $this->account()->finishMaintenance($this->runId, 'failed', $message);
     }
 }

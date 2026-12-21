@@ -46,7 +46,7 @@ export type MessageItem = {
     external_id: string | null;
     direction: string;
     body: string | null;
-    type: 'text' | 'image' | 'video' | 'audio' | 'document' | 'contact' | string;
+    type: string;
     status: string;
     error_message: string | null;
     edited_at: string | null;
@@ -119,7 +119,10 @@ export type ConnectionState = {
 };
 
 export type MaintenanceInfo = {
+    run_id: string | null;
     status: string | null;
+    phase: string | null;
+    heartbeat_at: string | null;
     reason: string | null;
     requested_at: string | null;
     started_at: string | null;

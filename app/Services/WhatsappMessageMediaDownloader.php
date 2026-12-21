@@ -125,7 +125,9 @@ class WhatsappMessageMediaDownloader
         $path = 'inbound/'.now()->format('Y/m').'/'.Str::uuid()->toString().'.'.$this->extensionForMime($mimeType);
 
         try {
-            Storage::disk('whatsapp_media')->put($path, $payload);
+            if (! Storage::disk('whatsapp_media')->put($path, $payload)) {
+                throw new \RuntimeException('El disco no pudo guardar el archivo.');
+            }
         } catch (\Throwable $exception) {
             Log::warning('WhatsApp media fallback could not be stored.', [
                 'message_id' => $message->id,

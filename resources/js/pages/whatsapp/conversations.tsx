@@ -1,11 +1,5 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import {
-    type FormEvent,
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-} from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { AgendaModal } from '@/components/whatsapp/conversations/ContactModals';
 import { ImageViewerModal } from '@/components/whatsapp/conversations/ImageViewerModal';
@@ -25,6 +19,7 @@ import type {
     ConversationItem,
     ImagePreview,
     MessageItem,
+    MaintenanceInfo,
     Props,
 } from '@/components/whatsapp/conversations/types';
 import {
@@ -71,11 +66,64 @@ export default function Conversations({
     const disconnectForm = useForm({});
     const logoutForm = useForm({});
     const syncMaintenanceForm = useForm({});
+    const cancelMaintenanceForm = useForm({});
+    const [currentMaintenance, setCurrentMaintenance] =
+        useState<MaintenanceInfo>(maintenance);
+    const [maintenanceStatusError, setMaintenanceStatusError] = useState(false);
     const [maintenanceModalOpen, setMaintenanceModalOpen] = useState(false);
     const [agendaOpen, setAgendaOpen] = useState(false);
-    const maintenanceIsRunning = maintenance.status === 'running';
+    const maintenanceIsRunning = currentMaintenance.status === 'running';
     const maintenanceIsBusy =
-        maintenance.status === 'running' || maintenance.status === 'queued';
+        currentMaintenance.status === 'running' ||
+        currentMaintenance.status === 'queued' ||
+        currentMaintenance.status === 'cancelling';
+
+    useEffect(() => {
+        setCurrentMaintenance(maintenance);
+    }, [maintenance]);
+
+    useEffect(() => {
+        if (!maintenanceModalOpen) {
+            return;
+        }
+
+        let active = true;
+        const updateStatus = async () => {
+            try {
+                const response = await fetch(
+                    '/whatsapp/sync-maintenance/status',
+                    {
+                        credentials: 'same-origin',
+                        cache: 'no-store',
+                        headers: { Accept: 'application/json' },
+                    },
+                );
+
+                if (!response.ok) {
+                    throw new Error('No se pudo consultar el estado.');
+                }
+
+                const status = (await response.json()) as MaintenanceInfo;
+
+                if (active) {
+                    setCurrentMaintenance(status);
+                    setMaintenanceStatusError(false);
+                }
+            } catch {
+                if (active) {
+                    setMaintenanceStatusError(true);
+                }
+            }
+        };
+
+        void updateStatus();
+        const interval = window.setInterval(() => void updateStatus(), 5000);
+
+        return () => {
+            active = false;
+            window.clearInterval(interval);
+        };
+    }, [maintenanceModalOpen]);
 
     useEffect(() => {
         incomingMessageSoundRef.current = new Audio(INCOMING_MESSAGE_SOUND_URL);
@@ -325,6 +373,17 @@ export default function Conversations({
         });
     }
 
+    function cancelMaintenance() {
+        if (!currentMaintenance.run_id) {
+            return;
+        }
+
+        cancelMaintenanceForm.post(
+            `/whatsapp/sync-maintenance/${currentMaintenance.run_id}/cancel`,
+            { only: INBOX_RELOAD_PROPS, preserveScroll: true },
+        );
+    }
+
     function openConversation(chatId: string) {
         const conversationListScrollTop =
             conversationListRef.current?.scrollTop ?? 0;
@@ -400,10 +459,15 @@ export default function Conversations({
 
                     {maintenanceModalOpen ? (
                         <MaintenanceModal
-                            maintenance={maintenance}
-                            isRunning={maintenanceIsRunning}
+                            maintenance={currentMaintenance}
+                            isRunning={
+                                maintenanceIsRunning && !maintenanceStatusError
+                            }
                             isBusy={maintenanceIsBusy}
+                            statusError={maintenanceStatusError}
+                            cancelling={cancelMaintenanceForm.processing}
                             syncing={syncMaintenanceForm.processing}
+                            onCancel={cancelMaintenance}
                             disconnecting={disconnectForm.processing}
                             loggingOut={logoutForm.processing}
                             onClose={() => setMaintenanceModalOpen(false)}
@@ -450,7 +514,6 @@ function MessagePanel({
     const activeImageIndex = imagePreview
         ? imageGallery.findIndex((image) => image.id === imagePreview.id)
         : -1;
-
 
     const showGalleryImage = (index: number) => {
         if (imageGallery.length === 0) {

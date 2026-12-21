@@ -524,6 +524,29 @@ it('rejects unsupported outbound media with a Spanish validation error', functio
     expect(Message::query()->count())->toBe(0);
 });
 
+it('rejects a PHP-rejected upload without trying to read its MIME type', function () {
+    $this->withoutMiddleware(Authenticate::class);
+
+    $conversation = Conversation::query()->create([
+        'external_id' => '5491100000000@c.us',
+        'title' => 'Cliente Demo',
+    ]);
+
+    $file = new UploadedFile('', 'clip.webm', 'video/webm', UPLOAD_ERR_INI_SIZE, true);
+
+    $this->from(route('whatsapp.conversations', ['chat' => $conversation->external_id]))
+        ->post(route('whatsapp.conversations.messages.store', $conversation), [
+            'media' => [$file],
+            'idempotency_key' => 'send-rejected-upload',
+        ])
+        ->assertRedirect(route('whatsapp.conversations', ['chat' => $conversation->external_id]))
+        ->assertSessionHasErrors([
+            'media.0' => 'No se pudo subir el archivo. Revisá el límite de carga del servidor e intentá de nuevo.',
+        ]);
+
+    expect(Message::query()->count())->toBe(0);
+});
+
 it('sends up to three media files as separate messages with derived idempotency keys', function () {
     $this->withoutMiddleware(Authenticate::class);
 

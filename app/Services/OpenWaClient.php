@@ -139,6 +139,7 @@ class OpenWaClient
     public function chats(string $sessionId, int $limit = 30, int $offset = 0): array
     {
         return $this->request()
+            ->timeout(max((int) config('openwa.sync_timeout'), (int) config('openwa.timeout')))
             ->get("sessions/{$sessionId}/chats", [
                 'limit' => $limit,
                 'offset' => $offset,
@@ -155,6 +156,7 @@ class OpenWaClient
         $encodedChatId = rawurlencode($chatId);
 
         return $this->request()
+            ->timeout(max((int) config('openwa.sync_timeout'), (int) config('openwa.timeout')))
             ->get("sessions/{$sessionId}/messages/{$encodedChatId}/history", [
                 'limit' => $limit,
             ])
@@ -197,7 +199,7 @@ class OpenWaClient
     /**
      * @return array<string, mixed>|null
      */
-    public function downloadMessageMediaFromHistory(string $sessionId, string $chatId, string $messageId, int $limit = 20): ?array
+    public function downloadMessageMediaFromHistory(string $sessionId, string $chatId, string $messageId, int $limit = 100): ?array
     {
         $encodedChatId = rawurlencode($chatId);
 

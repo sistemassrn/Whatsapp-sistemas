@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Message;
+use App\Models\WhatsappAccount;
 use App\Services\OpenWaClient;
 use App\Services\WhatsappMessageMediaDownloader;
 use Carbon\CarbonInterface;
@@ -14,7 +15,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 
-#[Signature('whatsapp:retry-media {--limit=50} {--minutes=1440}')]
+#[Signature('whatsapp:retry-media {--limit=50} {--minutes=1440} {--fail-on-errors : Fail when selected media cannot be recovered} {--run-id=}')]
 #[Description('Retry pending WhatsApp media downloads')]
 class RetryWhatsappMedia extends Command
 {
@@ -39,6 +40,8 @@ class RetryWhatsappMedia extends Command
         $this->stored = 0;
         $this->failed = 0;
         $this->skipped = 0;
+        $runId = $this->option('run-id');
+        $runId = is_string($runId) && $runId !== '' ? $runId : null;
 
         $sessionId = $this->readySessionId($client);
 
@@ -55,11 +58,13 @@ class RetryWhatsappMedia extends Command
             now()->subHours(max(1, (int) config('openwa.retry_media_window_hours', 240))),
             $databaseDriver,
         );
-        $updatedAtCutoff = self::dateCutoffForDriver(now()->subMinutes($minutes), $databaseDriver);
+        $updatedAtCutoff = self::dateCutoffForDriver(
+            now()->subMinutes(max($minutes, (int) config('openwa.retry_media_window_hours', 240) * 60)),
+            $databaseDriver,
+        );
         $activityTimestampExpression = self::activityTimestampExpression($databaseDriver);
 
-        $messages = Message::query()
-            ->with('conversation')
+        $messageIds = Message::query()
             ->whereIn('type', ['image', 'audio', 'video', 'document'])
             ->whereNotNull('external_id')
             ->where('updated_at', '>=', $updatedAtCutoff)
@@ -79,11 +84,23 @@ class RetryWhatsappMedia extends Command
             })
             ->whereRaw(self::activityCutoffExpression($databaseDriver, $activityTimestampExpression), [$retryMediaCutoff])
             ->orderByRaw("{$activityTimestampExpression} DESC")
-            ->lazy();
+            ->pluck('id');
 
-        foreach ($messages as $message) {
+        $scanned = 0;
+
+        foreach ($messageIds as $messageId) {
             if ($this->attempted >= $limit) {
                 break;
+            }
+
+            if ($runId !== null && $scanned++ % 25 === 0) {
+                WhatsappAccount::checkpoint($runId, 'Buscando archivos pendientes');
+            }
+
+            $message = Message::query()->with('conversation')->where('id', $messageId)->first();
+
+            if ($message === null) {
+                continue;
             }
 
             if ($message->media_download_status === 'stored') {
@@ -111,12 +128,19 @@ class RetryWhatsappMedia extends Command
             }
 
             $this->attempted++;
+            if ($runId !== null) {
+                WhatsappAccount::checkpoint($runId, 'Recuperando archivo '.$this->attempted.' de '.$limit);
+            }
             $downloaded = $mediaDownloader->attempt($message, $sessionId, $chatId, ['source' => 'retry-media']);
 
             if ($downloaded) {
                 $this->stored++;
             } else {
                 $this->failed++;
+            }
+
+            if ($runId !== null) {
+                WhatsappAccount::checkpoint($runId, 'Archivos procesados: '.$this->attempted.' de '.$limit);
             }
         }
 
@@ -125,7 +149,7 @@ class RetryWhatsappMedia extends Command
         $this->info("Fallidos: {$this->failed}");
         $this->info("Omitidos: {$this->skipped}");
 
-        return self::SUCCESS;
+        return $this->failed > 0 && (bool) $this->option('fail-on-errors') ? self::FAILURE : self::SUCCESS;
     }
 
     private function storedFileExists(Message $message): bool

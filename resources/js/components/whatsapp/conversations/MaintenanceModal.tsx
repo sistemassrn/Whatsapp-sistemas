@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { type FormEvent, useRef } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useCloseOnOutsidePointer } from './hooks/useCloseOnOutsidePointer';
 import { useEscapeClose } from './hooks/useEscapeClose';
 import type { MaintenanceInfo } from './types';
@@ -8,29 +8,56 @@ export function MaintenanceModal({
     maintenance,
     isRunning,
     isBusy,
+    statusError,
+    cancelling,
     syncing,
     disconnecting,
     loggingOut,
     onClose,
     onSync,
+    onCancel,
     onDisconnect,
     onLogout,
 }: {
     maintenance: MaintenanceInfo;
     isRunning: boolean;
     isBusy: boolean;
+    statusError: boolean;
+    cancelling: boolean;
     syncing: boolean;
     disconnecting: boolean;
     loggingOut: boolean;
     onClose: () => void;
     onSync: (event: FormEvent<HTMLFormElement>) => void;
+    onCancel: () => void;
     onDisconnect: (event: FormEvent<HTMLFormElement>) => void;
     onLogout: (event: FormEvent<HTMLFormElement>) => void;
 }) {
     const modalRef = useRef<HTMLDivElement>(null);
+    const [now, setNow] = useState(Date.now());
+
+    useEffect(() => {
+        if (!isBusy) {
+            return;
+        }
+
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+
+        return () => window.clearInterval(timer);
+    }, [isBusy]);
 
     useCloseOnOutsidePointer(modalRef, true, onClose);
     useEscapeClose(onClose);
+    const elapsedSeconds = maintenance.started_at
+        ? Math.max(
+              0,
+              Math.floor(
+                  (now - new Date(maintenance.started_at).getTime()) / 1000,
+              ),
+          )
+        : null;
+    const durationSeconds =
+        maintenance.duration_seconds ?? (isBusy ? elapsedSeconds : null);
 
     return (
         <div
@@ -71,10 +98,23 @@ export function MaintenanceModal({
                                 : 'font-medium'
                         }
                     >
-                        {maintenanceStatusDescription(maintenance)}
+                        {statusError && isBusy
+                            ? 'No se puede confirmar si la sincronización sigue activa.'
+                            : maintenanceStatusDescription(maintenance)}
                     </p>
                     <p>{maintenance.scheduler}</p>
                     <p>Tipo: {maintenanceReasonLabel(maintenance.reason)}</p>
+                    {maintenance.phase ? (
+                        <p>Etapa: {maintenance.phase}</p>
+                    ) : null}
+                    {maintenance.heartbeat_at ? (
+                        <p className="app-muted">
+                            Último avance:{' '}
+                            {formatMaintenanceDateTime(
+                                maintenance.heartbeat_at,
+                            )}
+                        </p>
+                    ) : null}
                     {/* <p>{maintenance.requested_at ? `Solicitado el ${formatMaintenanceDateTime(maintenance.requested_at)}` : 'Todavía no hay fecha de solicitud registrada.'}</p> */}
                     <p>
                         {maintenance.started_at
@@ -87,12 +127,21 @@ export function MaintenanceModal({
                             : 'Todavía no hay fecha de finalización registrada.'}
                     </p>
                     <p>
-                        {maintenance.duration_seconds !== null
-                            ? `Duración: ${formatDuration(maintenance.duration_seconds)}`
-                            : 'Duración pendiente.'}
+                        {durationSeconds !== null
+                            ? `Duración: ${formatDuration(durationSeconds)}`
+                            : isBusy
+                              ? 'Duración pendiente.'
+                              : 'Duración no disponible.'}
                     </p>
                     {/* <p className="app-muted">La recuperación de mutimedia cubre las últimas {maintenance.retry_media_window_hours} h y respeta un cooldown de {maintenance.retry_media_cooldown_hours} h por mensaje.</p> */}
                 </div>
+
+                {statusError ? (
+                    <p className="mt-3 text-sm text-(--app-danger)">
+                        No se pudo confirmar el estado actual. Se reintentará
+                        automáticamente.
+                    </p>
+                ) : null}
 
                 {maintenance.error ? (
                     <div className="mt-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-200">
@@ -101,6 +150,28 @@ export function MaintenanceModal({
                             {maintenance.error}
                         </p>
                     </div>
+                ) : null}
+
+                {isBusy &&
+                maintenance.run_id &&
+                maintenance.status !== 'cancelling' ? (
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        disabled={cancelling}
+                        className="app-button-secondary mt-4 w-full rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-60"
+                    >
+                        {cancelling
+                            ? 'Solicitando cancelación...'
+                            : 'Cancelar sincronización'}
+                    </button>
+                ) : null}
+                {isBusy && !maintenance.run_id ? (
+                    <p className="app-muted mt-3 text-xs">
+                        Esta sincronización empezó antes de la actualización. Si
+                        dejó de ejecutarse, se marcará como fallida
+                        automáticamente.
+                    </p>
                 ) : null}
 
                 <div className="mt-5 grid gap-2 sm:grid-cols-3">
@@ -112,9 +183,11 @@ export function MaintenanceModal({
                         >
                             {maintenance.status === 'queued'
                                 ? 'Esperando...'
-                                : isRunning
-                                  ? 'Sincronizando...'
-                                  : 'Sincronizar'}
+                                : maintenance.status === 'cancelling'
+                                  ? 'Cancelando...'
+                                  : isRunning
+                                    ? 'Sincronizando...'
+                                    : 'Sincronizar'}
                         </button>
                     </form>
                     <form onSubmit={onDisconnect}>
@@ -149,18 +222,17 @@ function maintenanceStatusDescription(maintenance: MaintenanceInfo): string {
     }
 
     if (maintenance.status === 'running') {
-        if (
-            maintenance.started_at &&
-            maintenance.duration_seconds !== null &&
-            maintenance.duration_seconds >=
-                maintenance.sync_maintenance_stale_minutes * 60
-        ) {
-            return 'La sincronización parece demorada. Si se interrumpió, el sistema la marcará como fallida para permitir un nuevo intento.';
-        }
-
         return maintenance.started_at
             ? `La sincronización empezó el ${formatMaintenanceDateTime(maintenance.started_at)} y sigue en curso.`
             : 'La sincronización está en curso.';
+    }
+
+    if (maintenance.status === 'cancelling') {
+        return 'Cancelación solicitada. Se detendrá al terminar el paso actual.';
+    }
+
+    if (maintenance.status === 'cancelled') {
+        return 'La última sincronización fue cancelada.';
     }
 
     if (maintenance.status === 'success') {

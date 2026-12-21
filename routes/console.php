@@ -24,3 +24,7 @@ Schedule::command('whatsapp:retry-media', [
 Schedule::command('whatsapp:monitor-openwa')
     ->everyTwoMinutes()
     ->withoutOverlapping();
+
+Schedule::command('whatsapp:check-sync-maintenance')
+    ->everyMinute()
+    ->withoutOverlapping();

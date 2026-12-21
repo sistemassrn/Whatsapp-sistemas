@@ -94,6 +94,10 @@ class StoreConversationMessageRequest extends FormRequest
             $totalKilobytes = 0;
 
             foreach ($files as $index => $file) {
+                if (! $file->isValid()) {
+                    continue;
+                }
+
                 $totalKilobytes += (int) ceil(($file->getSize() ?: 0) / 1024);
 
                 if (! $this->isAllowedMediaFile($file)) {
@@ -127,6 +131,7 @@ class StoreConversationMessageRequest extends FormRequest
             'media.array' => 'Los adjuntos no son válidos.',
             'media.max' => 'Podés enviar hasta 3 archivos por vez.',
             'media.*.file' => 'El adjunto debe ser un archivo válido.',
+            'media.*.uploaded' => 'No se pudo subir el archivo. Revisá el límite de carga del servidor e intentá de nuevo.',
             'media.*.max' => 'Cada adjunto puede pesar hasta 25 MB.',
             'ptt.boolean' => 'El indicador de audio PTT no es válido.',
             'voice.boolean' => 'El indicador de audio no es válido.',

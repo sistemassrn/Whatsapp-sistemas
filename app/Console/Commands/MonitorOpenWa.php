@@ -196,7 +196,7 @@ class MonitorOpenWa extends Command
             $account->refresh();
         }
 
-        if (in_array($account->maintenance_status, ['queued', 'running'], true)) {
+        if (in_array($account->maintenance_status, ['queued', 'running', 'cancelling'], true)) {
             return true;
         }
 

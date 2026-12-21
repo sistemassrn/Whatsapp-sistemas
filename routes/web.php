@@ -31,6 +31,14 @@ Route::post('/whatsapp/sync-maintenance', WhatsappSyncMaintenanceController::cla
     ->middleware('auth')
     ->name('whatsapp.sync-maintenance');
 
+Route::get('/whatsapp/sync-maintenance/status', [WhatsappSyncMaintenanceController::class, 'status'])
+    ->middleware('auth')
+    ->name('whatsapp.sync-maintenance.status');
+
+Route::post('/whatsapp/sync-maintenance/{runId}/cancel', [WhatsappSyncMaintenanceController::class, 'cancel'])
+    ->middleware('auth')
+    ->name('whatsapp.sync-maintenance.cancel');
+
 Route::get('/whatsapp/conversations', WhatsappConversationsController::class)
     ->middleware('auth')
     ->name('whatsapp.conversations');

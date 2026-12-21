@@ -17,6 +17,8 @@ return [
 
     'media_timeout' => (int) env('OPENWA_MEDIA_TIMEOUT', env('OPENWA_TIMEOUT', 30)),
 
+    'sync_timeout' => (int) env('OPENWA_SYNC_TIMEOUT', 15),
+
     'import_max_age_days' => (int) env('OPENWA_IMPORT_MAX_AGE_DAYS', 150),
 
     'recent_sync_window_hours' => (int) env('OPENWA_RECENT_SYNC_WINDOW_HOURS', 24),
@@ -27,7 +29,13 @@ return [
 
     'recovery_sync_cooldown_minutes' => (int) env('OPENWA_RECOVERY_SYNC_COOLDOWN_MINUTES', 15),
 
-    'sync_maintenance_stale_minutes' => (int) env('OPENWA_SYNC_MAINTENANCE_STALE_MINUTES', 90),
+    'sync_maintenance_stale_minutes' => (int) env('OPENWA_SYNC_MAINTENANCE_STALE_MINUTES', 27),
+
+    'sync_maintenance_queue_stale_minutes' => (int) env('OPENWA_SYNC_MAINTENANCE_QUEUE_STALE_MINUTES', 10),
+
+    'sync_maintenance_heartbeat_stale_minutes' => (int) env('OPENWA_SYNC_MAINTENANCE_HEARTBEAT_STALE_MINUTES', 3),
+
+    'sync_maintenance_media_limit' => (int) env('OPENWA_SYNC_MAINTENANCE_MEDIA_LIMIT', 10),
 
     'import_unknown_historical_chats' => (bool) env('OPENWA_IMPORT_UNKNOWN_HISTORICAL_CHATS', false),
 
